@@ -1,14 +1,18 @@
-# Builds the N64 engine's two release files: the download, a zip with the engine, the Visual C++ runtime, its license,
-# the licenses of everything compiled into it and a README; and the complete corresponding source, a zip of this
-# commit's tree with every submodule and the crates vendored for an offline build. Run from the fork's root, from a
-# clean tree, in the build's environment (docs\rombie\notes.md, "Building (Windows)"), after the engine build:
-#   powershell -File rombie\package.ps1 [-Out dist] [-SourceStage <short folder>]
+# Builds the N64 engine's three release files: the download, a zip with the engine, the Visual C++ runtime, its
+# license, the licenses of everything compiled into it and a README; rombie-n64-engine-setup.exe, which installs the
+# same files for the current Windows user (rombie\setup.iss, built with Inno Setup 7); and the complete corresponding
+# source, a zip of this commit's tree with every submodule and the crates vendored for an offline build. Run from the
+# fork's root, from a clean tree, in the build's environment (docs\rombie\notes.md, "Building (Windows)"), after the
+# engine build:
+#   powershell -File rombie\package.ps1 [-Out dist] [-SourceStage <short folder>] [-Iscc <path to ISCC.exe>]
 # The source is staged in a short folder, since SDL's sources in the vendored crates run deep.
 param(
 	[string]$Out = 'dist',
-	[string]$SourceStage = (Join-Path $env:TEMP 'rn64-source')
+	[string]$SourceStage = (Join-Path $env:TEMP 'rn64-source'),
+	[string]$Iscc = (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe')
 )
 $ErrorActionPreference = 'Stop'
+if (-not (Test-Path $Iscc)) { throw "Inno Setup 7's compiler isn't at $Iscc. Install Inno Setup 7 (https://jrsoftware.org/isdl.php), or pass -Iscc <path to ISCC.exe>." }
 
 if (git status --porcelain) { throw 'The tree has changes. Commit them first, so the zips are this commit.' }
 $version = (Get-Content rombie\VERSION -TotalCount 1).Trim()
@@ -105,13 +109,18 @@ Plays Nintendo 64 games in Rombie (https://rombie.app). It runs gopher64 on this
 own, and shows the game inside Rombie.
 
 Setting it up
-  1. Unzip this folder somewhere it can stay, for example Documents\Rombie N64 Engine.
-  2. Run rombie-n64-engine.exe once. It says it's set up, and that's all.
+  With the setup (rombie-n64-engine-setup.exe): run it and click Install. It installs the engine for your Windows user,
+  with no administrator needed, and sets it up.
+  From the zip:
+    1. Unzip this folder somewhere it can stay, for example Documents\Rombie N64 Engine.
+    2. Run rombie-n64-engine.exe once. It says it's set up, and that's all.
   From then on Rombie starts the engine whenever you play an N64 game. The first time, your browser asks whether to
   open "Rombie N64 Engine": allow it, and tick "always allow" so it doesn't ask again.
 
-Moving or removing it
-  Moved the folder? Run rombie-n64-engine.exe once more from its new place.
+Updating, moving or removing it
+  Installed with the setup? Run a newer setup to update it. To remove it, use Installed apps in Windows Settings
+  (Rombie N64 Engine, Uninstall).
+  From the zip? Moved the folder? Run rombie-n64-engine.exe once more from its new place.
   To remove it, run "rombie-n64-engine.exe --unregister", then delete the folder.
 
 Privacy
@@ -151,6 +160,11 @@ Compress-Archive -Path $stage -DestinationPath $zip
 "{0} ({1:N1} MB), {2} crates" -f $zip, ((Get-Item $zip).Length / 1MB), $crates.Count
 if ($missing.Count) { "Crates with no license file (named with their authors instead): $($missing -join ', ')" }
 
+& $Iscc "/DAppVersion=$version" "/DStage=$((Resolve-Path $stage).Path)" "/O$((Resolve-Path $Out).Path)" rombie\setup.iss
+if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)." }
+$setup = Join-Path $Out 'rombie-n64-engine-setup.exe'
+"{0} ({1:N1} MB)" -f $setup, ((Get-Item $setup).Length / 1MB)
+
 # The source: this commit's tree (it has no PIF arrays), every submodule at its pinned commit, the crates from
 # cargo vendor for Cargo.lock, and the .cargo/config.toml lines that build from them offline. The tree has no .git,
 # so rombie/GIT_DESCRIBE stands in for git describe (build.rs).
@@ -179,4 +193,4 @@ tar -a -cf $fullSourceZip -C $SourceStage $sourceName
 if ($LASTEXITCODE -ne 0) { throw 'Zipping the source failed.' }
 Remove-Item -Recurse -Force $SourceStage
 "{0} ({1:N1} MB)" -f $sourceZip, ((Get-Item $sourceZip).Length / 1MB)
-foreach ($file in $zip, $sourceZip) { "SHA-256 {0} {1}" -f (Get-FileHash $file -Algorithm SHA256).Hash, (Split-Path $file -Leaf) }
+foreach ($file in $zip, $setup, $sourceZip) { "SHA-256 {0} {1}" -f (Get-FileHash $file -Algorithm SHA256).Hash, (Split-Path $file -Leaf) }
